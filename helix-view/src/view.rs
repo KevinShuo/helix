@@ -521,13 +521,15 @@ impl View {
         let mut text_annotations = TextAnnotations::default();
         text_annotations.add_folds(doc.folds(self.id));
 
-        if let Some(suggestion) = doc
-            .ai_completion
-            .as_ref()
-            .filter(|s| s.is_valid(doc, self.id))
-        {
-            let style = theme.and_then(|t| t.find_highlight_exact("ui.virtual.ai-completion"));
-            text_annotations.add_inline_completion(&suggestion.annotation, style);
+        if let Some(annotation) = doc.ai_inline_preview(self.id) {
+            let style = theme.and_then(|theme| {
+                doc.ai_generate
+                    .as_ref()
+                    .and_then(|_| theme.find_highlight_exact("ui.virtual.ai-generate"))
+                    .or_else(|| theme.find_highlight_exact("ui.virtual.ai-completion"))
+                    .or_else(|| theme.find_highlight_exact("ui.virtual.inlay-hint"))
+            });
+            text_annotations.add_inline_completion(annotation, style);
         }
 
         if let Some(labels) = doc.jump_labels.get(&self.id) {

@@ -61,6 +61,7 @@ futures-util = { version = "0.3", features = ["std", "async-await"], default-fea
 arc-swap.workspace = true
 termini = "1"
 indexmap = { version = "2.14", features = ["serde"] }
+imara-diff = "0.2.0"
 
 # Logging
 log = { version = "0.4", features = ["std"] }
@@ -94,8 +95,9 @@ getrandom = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1"
+winapi = { version = "0.3.9", features = ["dxgi", "sysinfoapi"] }
 crossterm = { version = "0.28", features = ["event-stream"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Power"] }
 
 [target.'cfg(not(windows))'.dependencies]  # https://github.com/vorner/signal-hook/issues/100
 signal-hook-tokio = { version = "0.4", features = ["futures-v0_3"] }

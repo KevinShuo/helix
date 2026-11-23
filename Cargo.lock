@@ -1782,6 +1782,7 @@ dependencies = [
  "helix-vcs",
  "helix-view",
  "ignore",
+ "imara-diff",
  "indexmap",
  "indoc",
  "libc",
@@ -1807,6 +1808,7 @@ dependencies = [
  "toml",
  "unicase",
  "unicode-normalization",
+ "winapi",
  "winapi-util",
  "windows-sys 0.61.2",
 ]

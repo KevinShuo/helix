@@ -23,9 +23,12 @@ pub(crate) fn cancel(editor: &mut Editor) {
 pub(crate) fn start(editor: &mut Editor) -> Result<()> {
     ensure!(!super::ai_test::busy(editor), "请先完成或取消 AI 测试任务");
     ensure!(
-        !editor.ai_commit_running && editor.ai_merge.is_none(),
+        !super::ai::interactive_busy(editor)
+            && !editor.ai_commit_running
+            && editor.ai_merge.is_none(),
         "其他 AI 生成正在运行，请先完成或取消"
     );
+    editor.config().check_ai_enabled()?;
     ensure!(
         editor.config().ai_doc.enabled,
         "请先在 [editor.ai-doc] 中启用 enabled = true"
@@ -182,7 +185,10 @@ pub(crate) fn refresh(editor: &mut Editor, compositor: &mut Compositor) {
         if let Some(text) = &op.text {
             if !op.preview {
                 op.preview = true;
-                compositor.push(Box::new(ui::ai_doc::Preview::new(op.id, &op.target, text)));
+                let tab_width = editor.documents[&op.doc].tab_width();
+                compositor.push(Box::new(ui::ai_doc::Preview::new(
+                    op.id, &op.target, text, tab_width,
+                )));
             }
         }
     }
