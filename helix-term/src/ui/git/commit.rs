@@ -187,7 +187,7 @@ impl CommitWorkspace {
             .chain(
                 s.files
                     .iter()
-                    .filter(|f| f.unstaged || f.untracked)
+                    .filter(|f| f.unstaged || (!f.staged && f.submodule))
                     .map(|f| Row {
                         id: f.id,
                         staged: false,
@@ -205,6 +205,14 @@ impl CommitWorkspace {
     }
     fn toggle(&mut self) {
         if let Some(Row { id, staged: false }) = self.active() {
+            if self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| !s.files[id].unstaged)
+            {
+                self.message = "请按 o 进入子模块提交文件，再回到父仓库暂存指针".into();
+                return;
+            }
             if !self.selected.remove(&id) {
                 self.selected.insert(id);
             }
@@ -459,6 +467,34 @@ impl Component for CommitWorkspace {
             KeyCode::Char('a') => self.start_ai(cx.editor, true),
             KeyCode::Char('g') => self.start_ai(cx.editor, false),
             KeyCode::Char('d') => self.show_patch(cx.editor),
+            KeyCode::Char('o') => {
+                if let Some(file) = self
+                    .active()
+                    .and_then(|row| self.snapshot.as_ref()?.files.get(row.id))
+                    .filter(|f| f.submodule)
+                {
+                    let child = self.root.join(&file.path);
+                    return EventResult::Consumed(Some(Box::new(move |c, cx| {
+                        let result = super::open_worktree_buffer(
+                            cx.editor,
+                            child,
+                            helix_view::editor::Action::Replace,
+                        )
+                        .and_then(|()| {
+                            cancel(c, cx.editor);
+                            c.remove(ID);
+                            if let Some(panel) = c.find::<super::GitPanel>() {
+                                panel.suspended = false;
+                                panel.release_editor();
+                            }
+                            open(c, cx.editor, String::new())
+                        });
+                        if let Err(error) = result {
+                            cx.editor.set_error(error.to_string());
+                        }
+                    })));
+                }
+            }
             KeyCode::Char('s') => self.mutate(cx, 0),
             KeyCode::Char('u') => self.mutate(cx, 1),
             KeyCode::Char('C') => self.mutate(cx, 2),

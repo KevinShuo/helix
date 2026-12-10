@@ -623,6 +623,7 @@ mod implementation {
                     "--porcelain=v1",
                     "-z",
                     "--untracked-files=all",
+                    "--ignore-submodules=none",
                 ]))
                 .await?;
             let mut fields = output.split(|b| *b == 0).filter(|s| !s.is_empty());
@@ -780,7 +781,9 @@ mod implementation {
         pub async fn patch(&self, target: &GitTarget, file: &GitFile) -> Result<String> {
             let path = self.relative(&file.path)?;
             let unborn = matches!(target, GitTarget::WorkingTree) && self.head().await?.0.is_none();
-            if matches!(target, GitTarget::WorkingTree) && (file.status == "??" || unborn) {
+            if matches!(target, GitTarget::WorkingTree)
+                && (file.status == "??" || (unborn && !self.root.join(&path).is_dir()))
+            {
                 let path = self.root.join(path);
                 let root = self.root.clone();
                 return tokio::task::spawn_blocking(move || {
@@ -796,6 +799,9 @@ mod implementation {
                             "New symbolic link: {}",
                             std::fs::read_link(&path)?.display()
                         ));
+                    }
+                    if metadata.is_dir() {
+                        return Ok("Nested repository (untracked)".into());
                     }
                     ensure!(metadata.is_file(), "Not a regular file");
                     ensure!(
@@ -824,6 +830,8 @@ mod implementation {
                         "--root",
                         "--diff-merges=first-parent",
                         "--find-renames",
+                        "--ignore-submodules=none",
+                        "--submodule=short",
                         "--no-ext-diff",
                         "--no-textconv",
                         "--no-color",
@@ -835,6 +843,8 @@ mod implementation {
                     let mut command = args(&[
                         "diff",
                         "--find-renames",
+                        "--ignore-submodules=none",
+                        "--submodule=short",
                         "--no-ext-diff",
                         "--no-textconv",
                         "--no-color",
@@ -859,20 +869,19 @@ mod implementation {
         pub async fn file_at(&self, commit: &str, path: &Path) -> Result<Vec<u8>> {
             ensure!(valid_id(commit), "Expected a full Git commit id");
             let path = self.relative(path)?;
-            let mut object = OsString::from(format!("{commit}:"));
-            // Git object paths always use '/' even on Windows.
-            let mut first = true;
-            for component in path.components() {
-                if let Component::Normal(part) = component {
-                    if !first {
-                        object.push("/");
-                    }
-                    object.push(part);
-                    first = false;
-                }
+            let mut tree = args(&["ls-tree", "-z", commit, "--"]);
+            tree.push(path.as_os_str().to_owned());
+            let entry = self.checked(&tree).await?;
+            let header = entry.split(|b| *b == b'\t').next().unwrap_or_default();
+            let mut fields = std::str::from_utf8(header)?.split_whitespace();
+            let mode = fields.next().context("Path is absent from this revision")?;
+            let kind = fields.next().context("Missing tree entry type")?;
+            let oid = fields.next().context("Missing tree entry object ID")?;
+            if mode == "160000" {
+                return Ok(format!("Subproject commit {oid}\n").into_bytes());
             }
-            self.checked(&[OsString::from("cat-file"), OsString::from("blob"), object])
-                .await
+            ensure!(kind == "blob", "Select a file or a submodule");
+            self.checked(&args(&["cat-file", "blob", oid])).await
         }
 
         pub async fn operate(&self, operation: &GitOperation) -> Result<String> {

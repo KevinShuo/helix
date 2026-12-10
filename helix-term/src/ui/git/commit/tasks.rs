@@ -85,6 +85,9 @@ impl CommitWorkspace {
                             "已有暂存将全部提交。空格选候选，s 暂存；g 生成信息，e 编辑，C 提交"
                                 .into();
                         if analyze
+                            && p.snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.files.iter().any(|f| f.staged || f.unstaged))
                             && editor.config().ai.enabled
                             && editor.config().ai_commit.enabled
                         {
@@ -154,7 +157,7 @@ impl CommitWorkspace {
         let ids = snapshot
             .files
             .iter()
-            .filter(|f| recommend || f.staged)
+            .filter(|f| f.staged || (recommend && f.unstaged))
             .map(|f| f.id)
             .collect::<Vec<_>>();
         let model = editor
@@ -171,7 +174,7 @@ impl CommitWorkspace {
         let files = snapshot
             .files
             .iter()
-            .filter(|f| recommend || f.staged)
+            .filter(|f| f.staged || (recommend && f.unstaged))
             .map(|f| ai_commit::AiFileInput {
                 id: f.id,
                 path: super::super::render::safe_text(&f.path.to_string_lossy()),

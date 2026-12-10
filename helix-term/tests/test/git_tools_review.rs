@@ -119,6 +119,12 @@ async fn fullscreen_handoff(key: &str) -> anyhow::Result<()> {
     );
     assert!(screen(&app).contains("z/F11: fullscreen"));
     if key == "O" {
+        // The panel releases focus before the asynchronous revision read finishes.
+        wait_for(&mut app, "Revision ").await;
+        assert_eq!(
+            app.editor.git_context_path().unwrap().canonicalize()?,
+            repo.path().canonicalize()?
+        );
         assert_eq!(
             current_ref!(app.editor).1.text().to_string(),
             "topic content\n"

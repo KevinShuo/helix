@@ -2341,6 +2341,12 @@ impl Editor {
         id
     }
 
+    pub fn new_git_worktree_buffer(&mut self, root: PathBuf, action: Action) {
+        let mut doc = Document::default(self.config.clone(), self.syn_loader.clone());
+        doc.bind_git_worktree(root);
+        self.new_file_from_document(action, doc);
+    }
+
     pub fn new_file(&mut self, action: Action) -> DocumentId {
         self.new_file_from_document(
             action,

@@ -179,7 +179,6 @@ async fn git_tools_native_dock_fullscreen_and_diff_flow() -> anyhow::Result<()> 
     assert_eq!(app.editor.tree.area(), original);
     assert!(!screen(&app).contains("Git · Log"));
     // The original two-key binding still opens the original changed-file picker.
-    // This picker uses the process CWD, not the opened fixture repository.
     // Its identity must remain testable even when the checkout is clean.
     keys(&mut app, "<space>g").await?;
     let deadline = Instant::now() + Duration::from_secs(12);
@@ -290,6 +289,51 @@ async fn git_tools_pointer_movement_keeps_editor_focus() -> anyhow::Result<()> {
         .to_string()
         .starts_with("XYZ"));
     keys(&mut app, "<space>vgq:q!<ret>").await?;
+    app.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submodule_status_enters_child_and_ai_commit_uses_child_index() -> anyhow::Result<()> {
+    let parent = repository();
+    let source = repository();
+    git(
+        parent.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            source.path().to_str().unwrap(),
+            "child",
+        ],
+    );
+    git(parent.path(), &["commit", "-m", "Add child"]);
+    fs::write(parent.path().join("child/child-only.txt"), "child change")?;
+    let mut app = AppBuilder::new()
+        .with_file(parent.path().join("file.txt"), None)
+        .build()?;
+    app.test_resize(120, 40).await?;
+    keys(&mut app, "<esc><space>vc").await?;
+    wait_for(&mut app, "-dirty").await;
+    keys(&mut app, "<ret>").await?;
+    wait_for(&mut app, "child-only.txt").await;
+    assert_eq!(
+        app.editor.git_context_path().unwrap().canonicalize()?,
+        parent.path().join("child").canonicalize()?
+    );
+    keys(&mut app, "q:ai-commit<ret>").await?;
+    wait_for(&mut app, "child-only.txt").await;
+    keys(&mut app, "q").await?;
+    app.editor.open(
+        &parent.path().join("file.txt"),
+        helix_view::editor::Action::Replace,
+    )?;
+    keys(&mut app, ":ai-commit<ret>").await?;
+    wait_for(&mut app, "] child").await;
+    keys(&mut app, "o").await?;
+    wait_for(&mut app, "child-only.txt").await;
+    keys(&mut app, "q:qa!<ret>").await?;
     app.close().await;
     Ok(())
 }

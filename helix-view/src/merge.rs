@@ -97,6 +97,9 @@ impl Editor {
         if let Some(merge) = doc.merge() {
             return Some(merge.data.version.root().to_owned());
         }
+        if let Some(root) = doc.git_worktree() {
+            return Some(root.to_owned());
+        }
         Some(
             doc.path()
                 .and_then(Path::parent)

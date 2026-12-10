@@ -34,7 +34,8 @@ impl CommitWorkspace {
             area,
             0,
             &format!(
-                "AI 提交 | {branch}{} | {language} | {}",
+                "AI 提交 | {} | {branch}{} | {language} | {}",
+                self.root.file_name().unwrap_or_default().to_string_lossy(),
                 if self.snapshot.as_ref().is_some_and(|s| s.is_detached()) {
                     " (detached HEAD)"
                 } else {
@@ -83,6 +84,8 @@ impl CommitWorkspace {
                 if let Some(file) = snapshot.files.iter().find(|f| f.id == row.id) {
                     let mark = if row.staged {
                         "[已暂存]"
+                    } else if file.submodule && !file.unstaged {
+                        "[子模块]"
                     } else if self.selected.contains(&row.id) {
                         "[x]"
                     } else {
@@ -177,6 +180,9 @@ impl CommitWorkspace {
                 return;
             };
             let mut review = ReviewLines::default();
+            if file.submodule {
+                review.push(Role::Note, "子模块 · o 进入子模块提交文件");
+            }
             if let Some(reason) = self.reasons.get(&row.id) {
                 review.push(Role::Heading, "推荐理由");
                 review.push(Role::Text, reason);

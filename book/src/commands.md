@@ -89,6 +89,18 @@ then Enter to insert or Escape to cancel. `:ai-doc-cancel` cancels a pending
 request. Requires `[editor.ai-doc] enabled = true`; see
 [AI documentation configuration](./editor.md#editorai-doc-section).
 
+Git commands use the worktree containing the current file. To work in an initialized
+submodule from the parent repository, run `:git-worktree path/to/submodule` or
+press Enter on its directory in the Git status panel. In `:ai-commit`, select
+a changed submodule and press `o` to open its commit workspace. This opens a buffer bound
+to that checkout. Use `:trust` there if prompted. Switch back to a parent file
+to run commands in the parent repository.
+
+Commit file changes in the submodule first. The parent repository can then stage
+and commit the updated submodule commit ID with `:ai-commit`. Its diff shows the
+old and new commit IDs. Uncommitted files inside a submodule appear in its own
+commit workspace.
+
 Use `:ai-commit [intent]` to open the native Git commit workspace. AI recommends
 files without staging them. Review the file diffs, select candidates with Space,
 then press `s` to stage selected complete files. Existing staged changes are

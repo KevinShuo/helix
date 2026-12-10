@@ -446,10 +446,14 @@ bypass Apply. Auto-save skips drafts. `:wa` saves ordinary documents and reports
 unapplied drafts; application exit still checks modified drafts. Drafts are
 not retained after restarting Helix.
 
-The first version can apply ordinary merge conflicts in regular UTF-8 files,
+For a submodule pointer conflict in an ordinary merge, select its row and press
+`L` for the current commit or `R` for the incoming commit. Confirm the commit ID
+with `y` to stage it in the parent index. The child checkout keeps its current HEAD.
+
+The editor can apply ordinary merge conflicts in regular UTF-8 files,
 including BOM, LF/CRLF and a missing final newline. Each source and result is
 limited to 2 MiB and 50,000 lines. Binary files, other encodings, mixed newlines,
-symlinks, submodules, deletion/rename decisions, custom merge/filter attributes,
+symlinks, deletion/rename decisions, custom merge/filter attributes,
 rebase and cherry-pick conflicts require external resolution. Resolve and stage
 those with Git or another tool, then refresh the list. Focus notifications only
 check the current trusted repository and do not take keyboard focus; terminals

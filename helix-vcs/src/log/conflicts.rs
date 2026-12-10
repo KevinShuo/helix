@@ -41,6 +41,20 @@ pub struct GitConflictFile {
     pub stages: [Option<ConflictStage>; 3],
 }
 
+impl GitConflictFile {
+    /// Both sides of an ordinary gitlink conflict can be resolved in the parent index.
+    pub fn gitlink_sides(&self) -> Option<(&str, &str)> {
+        let [_, Some(current), Some(incoming)] = &self.stages else {
+            return None;
+        };
+        self.stages
+            .iter()
+            .flatten()
+            .all(|s| s.mode == 0o160000)
+            .then_some((current.oid.as_str(), incoming.oid.as_str()))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GitConflictSnapshot {
     pub operation: ConflictOperation,
@@ -185,6 +199,14 @@ impl MergeActionPlan {
 
 #[cfg(not(feature = "git"))]
 impl GitRepository {
+    pub async fn resolve_gitlink(
+        &self,
+        _: &ConflictOperation,
+        _: &GitConflictFile,
+        _: bool,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("Git support was not compiled in")
+    }
     pub async fn apply_resolution(
         &self,
         _request: &ResolutionRequest,

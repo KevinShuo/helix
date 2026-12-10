@@ -695,3 +695,54 @@ async fn git_conflicts_apply_preserves_executable_permissions() {
         0o751
     );
 }
+
+#[tokio::test]
+async fn submodule_conflict_stages_selected_pointer_without_checkout() {
+    let repo = Repo::new();
+    let child = Repo::new();
+    child.commit("a", "base", "base");
+    let incoming = child.commit("a", "incoming", "incoming");
+    child.git(&["switch", "-c", "other", "HEAD~1"]);
+    let ours = child.commit("a", "ours", "ours");
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        child.path().to_str().unwrap(),
+        "child",
+    ]);
+    let base = child.git(&["rev-parse", "HEAD~1"]);
+    let pointer = |oid: &str| {
+        repo.git(&["update-index", "--cacheinfo", "160000", oid, "child"]);
+    };
+    pointer(&base);
+    repo.git(&["commit", "-m", "base"]);
+    repo.git(&["switch", "-c", "side"]);
+    pointer(&incoming);
+    repo.git(&["commit", "-m", "incoming"]);
+    repo.git(&["switch", "main"]);
+    pointer(&ours);
+    repo.git(&["commit", "-m", "current"]);
+    repo.git(&["config", "user.email", "test@example.test"]);
+    repo.git(&["config", "user.name", "Test"]);
+    assert!(!raw_git(&repo, &["merge", "side"]).status.success());
+    let git = repo.open().await;
+    let snapshot = git.conflicts().await.unwrap();
+    let file = &snapshot.files[0];
+    assert_eq!(
+        file.gitlink_sides(),
+        Some((ours.as_str(), incoming.as_str()))
+    );
+    git.prepare_merge_action(MergeAction::Abort).await.unwrap();
+    git.resolve_gitlink(&snapshot.operation, file, true)
+        .await
+        .unwrap();
+    assert!(git
+        .resolve_gitlink(&snapshot.operation, file, false)
+        .await
+        .is_err());
+    assert_eq!(repo.git(&["rev-parse", ":child"]), incoming);
+    assert_eq!(repo.git(&["-C", "child", "rev-parse", "HEAD"]), ours);
+    assert!(git.conflicts().await.unwrap().files.is_empty());
+}

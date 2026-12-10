@@ -20,6 +20,7 @@ pub struct CommitFile {
     pub unstaged: bool,
     pub untracked: bool,
     pub partial: bool,
+    pub submodule: bool,
     pub staged_diff: String,
     pub worktree_diff: String,
     pub ai_eligible: bool,
@@ -40,7 +41,13 @@ struct CommitStamp {
     head_ref: Vec<u8>,
     index: Vec<u8>,
     status: Vec<u8>,
-    working: Vec<(PathBuf, String)>,
+    working: Vec<(PathBuf, WorkingEntry)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WorkingEntry {
+    fingerprint: String,
+    nested_head: Option<(Option<String>, String)>,
 }
 
 impl CommitSnapshot {
@@ -206,21 +213,22 @@ mod backend {
                 names
                     .into_iter()
                     .map(|path| {
-                        let hash = disk_fingerprint(&root, &path)?;
-                        Ok((path, hash))
+                        let entry = WorkingEntry {
+                            fingerprint: disk_fingerprint(&root, &path)?,
+                            nested_head: None,
+                        };
+                        Ok((path, entry))
                     })
                     .collect::<Result<Vec<_>>>()
             })
             .await??;
-            for (path, fingerprint) in &mut working {
-                if fingerprint == "directory" {
+            for (path, entry) in &mut working {
+                if entry.fingerprint == "directory" {
                     // Gitlinks identify the nested HEAD, whose object normally
                     // does not exist in this repository's object database.
                     if let Ok(nested) = GitRepository::open(self.root.join(&*path), true).await {
                         if !self.same_worktree(&nested) {
-                            let nested_head = nested.head().await?;
-                            fingerprint
-                                .push_str(&format!(":{:?}:{:?}", nested_head.0, nested_head.1));
+                            entry.nested_head = Some(nested.head().await?);
                         }
                     }
                 }
@@ -260,35 +268,33 @@ mod backend {
                     let staged = status[0] != b' ' && status[0] != b'?';
                     let untracked = status == *b"??";
                     let unstaged = status[1] != b' ' || untracked;
-                    let partial = unstaged && (staged || staged_paths.contains(&path));
+
                     let mut exclusion =
                         if sensitive(&path) || old_path.as_ref().is_some_and(|p| sensitive(p)) {
                             Some("Sensitive path: content withheld".to_owned())
                         } else {
                             None
                         };
-                    let fingerprint = stamp
+                    let working = stamp
                         .working
                         .iter()
                         .find(|(p, _)| *p == path)
-                        .map(|(_, h)| h.as_str())
-                        .unwrap_or("");
+                        .map(|(_, entry)| entry)
+                        .context("Missing working tree fingerprint")?;
+                    let fingerprint = &working.fingerprint;
                     if fingerprint.starts_with("link:") {
                         exclusion = Some("Symbolic link: manual review required".into());
                     }
-                    if fingerprint.starts_with("directory") {
-                        exclusion =
-                            Some("Submodule or nested repository: manual review required".into());
-                    }
+                    let mut indexed_gitlink = None;
                     for (header, indexed) in records(&stamp.index)? {
                         if indexed == path || old_path.as_ref() == Some(&indexed) {
                             if header.starts_with(b"120000 ") {
                                 exclusion = Some("Symbolic link: manual review required".into());
                             }
                             if header.starts_with(b"160000 ") {
-                                exclusion = Some("Submodule: manual review required".into());
-                            }
-                            if !header.starts_with(b"160000 ") {
+                                indexed_gitlink =
+                                    std::str::from_utf8(header)?.split_whitespace().nth(1);
+                            } else {
                                 let oid = std::str::from_utf8(header)?
                                     .split(' ')
                                     .nth(1)
@@ -309,15 +315,14 @@ mod backend {
                     }
                     // Check the base blob too: a large removed file must not
                     // generate an unbounded patch just because the disk is small.
+                    let mut base_gitlink = false;
                     if head.is_some() {
                         let mut command = args(&["ls-tree", "-l", "-z", "HEAD", "--"]);
                         command.push(old_path.as_ref().unwrap_or(&path).as_os_str().to_owned());
                         let base = self.checked(&command).await?;
+                        base_gitlink = base.starts_with(b"160000 ");
                         if base.starts_with(b"120000 ") {
                             exclusion = Some("Symbolic link: manual review required".into());
-                        }
-                        if base.starts_with(b"160000 ") {
-                            exclusion = Some("Submodule: manual review required".into());
                         }
                         if let Some(tab) = base.iter().position(|b| *b == b'\t') {
                             if String::from_utf8_lossy(&base[..tab])
@@ -330,6 +335,11 @@ mod backend {
                                     Some("Oversized base file: manual review required".into());
                             }
                         }
+                    }
+                    if fingerprint == "directory"
+                        && (untracked || (indexed_gitlink.is_none() && !base_gitlink))
+                    {
+                        exclusion = Some("Nested directory: manual review required".into());
                     }
                     let mut staged_diff = String::new();
                     let mut worktree_diff = String::new();
@@ -365,6 +375,15 @@ mod backend {
                             exclusion = Some("Oversized diff: manual review required".into());
                         }
                     }
+                    // Porcelain v1 reports a dirty child and a changed gitlink alike.
+                    // Only a pointer delta belongs in the parent index.
+                    let submodule = indexed_gitlink.is_some() && working.nested_head.is_some();
+                    let child_head = working
+                        .nested_head
+                        .as_ref()
+                        .and_then(|(id, _)| id.as_deref());
+                    let unstaged = unstaged && !(submodule && indexed_gitlink == child_head);
+                    let partial = unstaged && (staged || staged_paths.contains(&path));
                     if exclusion.is_some() {
                         staged_diff.clear();
                         worktree_diff.clear();
@@ -377,6 +396,7 @@ mod backend {
                         unstaged,
                         untracked,
                         partial,
+                        submodule,
                         staged_diff,
                         worktree_diff,
                         ai_eligible: exclusion.is_none(),
@@ -409,6 +429,7 @@ mod backend {
                 "--no-color",
                 "--no-renames",
                 "--submodule=short",
+                "--ignore-submodules=dirty",
             ]);
             if cached {
                 command.push("--cached".into());
@@ -531,6 +552,10 @@ mod backend {
             for id in ids {
                 ensure!(unique.insert(id), "Duplicate commit file ID");
                 let file = self.assigned_commit_file(snapshot, *id)?;
+                ensure!(
+                    !stage || !file.submodule || file.unstaged,
+                    "Commit the changed files inside the submodule first"
+                );
                 ensure!(stage || file.staged, "Selected file has no staged changes");
                 selected.insert(self.relative(&file.path)?);
                 if let Some(old) = &file.old_path {

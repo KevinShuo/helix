@@ -3620,7 +3620,10 @@ fn changed_file_picker(cx: &mut Context) {
         style_renamed: Style,
     }
 
-    let cwd = helix_stdx::env::current_working_dir();
+    let cwd = cx
+        .editor
+        .git_context_path()
+        .unwrap_or_else(helix_stdx::env::current_working_dir);
     if !cwd.exists() {
         cx.editor
             .set_error("Current working directory does not exist");
@@ -3678,6 +3681,14 @@ fn changed_file_picker(cx: &mut Context) {
         },
         |cx, meta: &FileChange, action| {
             let path_to_open = meta.path();
+            if path_to_open.is_dir() {
+                if let Err(err) =
+                    crate::ui::git::open_worktree_buffer(cx.editor, path_to_open.to_owned(), action)
+                {
+                    cx.editor.set_error(err.to_string());
+                }
+                return;
+            }
             if let Err(e) = cx.editor.open(path_to_open, action) {
                 let err = if let Some(err) = e.source() {
                     format!("{}", err)

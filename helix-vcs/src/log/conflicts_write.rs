@@ -107,10 +107,15 @@ impl GitRepository {
 
     /// Validate every component without following a symlink/junction parent.
     pub(super) fn safe_conflict_path(&self, relative: &Path) -> Result<PathIdentity> {
-        self.safe_path(relative, false)
+        self.safe_path(relative, false, false)
     }
 
-    fn safe_path(&self, relative: &Path, allow_missing: bool) -> Result<PathIdentity> {
+    fn safe_path(
+        &self,
+        relative: &Path,
+        allow_missing: bool,
+        directory: bool,
+    ) -> Result<PathIdentity> {
         ensure!(!relative.as_os_str().is_empty(), "Missing merge path");
         ensure!(
             relative
@@ -124,7 +129,7 @@ impl GitRepository {
         let components: Vec<_> = relative.components().collect();
         for (i, component) in components.iter().enumerate() {
             full.push(component.as_os_str());
-            let node = match safe_node(&full, i + 1 < components.len()) {
+            let node = match safe_node(&full, i + 1 < components.len() || directory) {
                 Ok(node) => node,
                 Err(error)
                     if allow_missing
@@ -397,6 +402,33 @@ impl GitRepository {
         Ok(())
     }
 
+    pub async fn resolve_gitlink(
+        &self,
+        operation: &ConflictOperation,
+        file: &GitConflictFile,
+        incoming: bool,
+    ) -> Result<()> {
+        let _guard = self.begin_operation()?;
+        self.check_repository_binding().await?;
+        let current = self.conflicts().await?;
+        ensure!(
+            operation.is_merge() && current.operation == *operation && current.files.contains(file),
+            "Conflict changed after preview; refresh the conflict list"
+        );
+        let (ours, theirs) = file
+            .gitlink_sides()
+            .context("Expected a submodule pointer conflict")?;
+        let mut command = args(&[
+            "update-index",
+            "--cacheinfo",
+            "160000",
+            if incoming { theirs } else { ours },
+        ]);
+        command.push(self.relative(&file.path)?.into_os_string());
+        self.checked(&command).await?;
+        Ok(())
+    }
+
     pub async fn prepare_merge_action(&self, action: MergeAction) -> Result<MergeActionPlan> {
         let _operation = self.begin_operation()?;
         self.prepare_merge_action_inner(action).await
@@ -517,9 +549,20 @@ impl GitRepository {
                     tracked.insert(path_from_bytes(bytes)?);
                 }
             }
+            let gitlinks: BTreeSet<_> = index_entries(&index)?
+                .into_iter()
+                .filter(|e| e.mode == 0o160000)
+                .map(|e| e.path)
+                .collect();
             for path in tracked {
+                // A non-recursive abort only resets the parent index for gitlinks.
+                if gitlinks.contains(&path) && self.root.join(&path).is_dir() {
+                    let identity = self.safe_path(&path, false, true)?;
+                    working.push((path, identity, None));
+                    continue;
+                }
                 let full = self.root.join(&path);
-                let identity = self.safe_path(&path, true)?;
+                let identity = self.safe_path(&path, true, false)?;
                 let state = match fs::symlink_metadata(&full) {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
@@ -572,7 +615,7 @@ impl GitRepository {
         );
         let command = match plan.action {
             MergeAction::Finish => args(&["commit", "--no-edit"]),
-            MergeAction::Abort => args(&["merge", "--abort"]),
+            MergeAction::Abort => args(&["-c", "submodule.recurse=false", "merge", "--abort"]),
         };
         let output = self.run(&command, OPERATION_TIMEOUT).await?;
         ensure!(

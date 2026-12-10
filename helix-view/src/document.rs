@@ -176,6 +176,7 @@ pub struct Document {
     /// consumers like the statusline trust indicator, LSP launch, and DAP launch. Taken in
     /// `set_path` so save-as recomputes.
     workspace_root: OnceLock<PathBuf>,
+    git_worktree: Option<PathBuf>,
     encoding: &'static encoding::Encoding,
     has_bom: bool,
 
@@ -757,6 +758,7 @@ impl Document {
             readonly_output: None,
             relative_path: OnceLock::new(),
             workspace_root: OnceLock::new(),
+            git_worktree: None,
             encoding,
             has_bom,
             text,
@@ -1435,6 +1437,7 @@ impl Document {
         self.relative_path.take();
         // Same story: invalidate so the next workspace_root() recomputes against the new path.
         self.workspace_root.take();
+        self.git_worktree = None;
 
         // if parent doesn't exist we still want to open the document
         // and error out when document is saved
@@ -2287,11 +2290,26 @@ impl Document {
                     .parent()
                     .map(|dir| helix_loader::find_workspace_in(dir).0)
                     .unwrap_or_else(|| helix_loader::find_workspace().0),
-                None => helix_loader::find_workspace().0,
+                None => self
+                    .git_worktree
+                    .clone()
+                    .unwrap_or_else(|| helix_loader::find_workspace().0),
             })
     }
 
+    pub fn git_worktree(&self) -> Option<&Path> {
+        self.git_worktree.as_deref()
+    }
+
+    pub(crate) fn bind_git_worktree(&mut self, root: PathBuf) {
+        self.workspace_root.take();
+        self.git_worktree = Some(root);
+    }
+
     pub fn display_name(&self) -> Cow<'_, str> {
+        if let Some(root) = self.git_worktree() {
+            return format!("[git] {}", root.display()).into();
+        }
         if let Some(name) = self.readonly_output {
             return name.into();
         }

@@ -134,16 +134,17 @@ fn open_repo(path: &Path, trust_full: bool) -> Result<ThreadSafeRepository> {
     };
     let (repo_path, _trust_from_ownership) = gix::discover::upwards_opts(path, discover_options)
         .context("failed to discover git repo")?;
-    let (git_dir, _work_dir) = repo_path.into_repository_and_work_tree_directories();
+    let (git_dir, work_dir) = repo_path.into_repository_and_work_tree_directories();
+    // Opening the checkout marker preserves the discovered submodule worktree even
+    // when reduced trust prevents use of repository-local core.worktree.
+    let marker = work_dir.map(|root| root.join(".git")).unwrap_or(git_dir);
 
     let options = gix::open::Options::default()
         .permissions(permissions)
-        // `git_dir` is the discovered `.git` directory (or a linked-worktree git dir), so open it
-        // as-is rather than letting gix append `.git` again.
         .open_path_as_is(true)
         .with(trust);
 
-    Ok(ThreadSafeRepository::open_opts(git_dir, options)?)
+    Ok(ThreadSafeRepository::open_opts(marker, options)?)
 }
 
 /// Emulates the result of running `git status` from the command line.
@@ -185,9 +186,9 @@ fn status(repo: &Repository, f: impl Fn(Result<FileChange>) -> bool) -> Result<(
                 match status {
                     EntryStatus::Conflict { .. } => FileChange::Conflict { path },
                     EntryStatus::Change(Change::Removed) => FileChange::Deleted { path },
-                    EntryStatus::Change(Change::Modification { .. }) => {
-                        FileChange::Modified { path }
-                    }
+                    EntryStatus::Change(
+                        Change::Modification { .. } | Change::SubmoduleModification(_),
+                    ) => FileChange::Modified { path },
                     // Files marked with `git add --intent-to-add`. Such files
                     // still show up as new in `git status`, so it's appropriate
                     // to show them the same way as untracked files in the

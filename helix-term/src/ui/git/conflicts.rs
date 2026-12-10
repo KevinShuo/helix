@@ -39,6 +39,7 @@ pub(crate) struct ConflictList {
     pending_file: Option<FileRequest>,
     message: String,
     confirmation: Option<MergeActionPlan>,
+    gitlink_choice: Option<(helix_vcs::git_tools::GitConflictFile, bool)>,
     confirm_scroll: usize,
     area: Rect,
 }
@@ -98,6 +99,7 @@ pub(crate) fn present(compositor: &mut Compositor, editor: &mut Editor, path: Pa
             pending_file: None,
             message: String::new(),
             confirmation: None,
+            gitlink_choice: None,
             confirm_scroll: 0,
             area: Rect::default(),
         };
@@ -138,6 +140,7 @@ impl ConflictList {
         }
         self.version += 1;
         self.confirmation = None;
+        self.gitlink_choice = None;
         self.message = "Loading conflicts...".into();
         let (instance, version, path) = (self.instance, self.version, self.root.clone());
         self.task = Some(tokio::spawn(async move {
@@ -147,6 +150,13 @@ impl ConflictList {
                 let mut rows = Vec::new();
                 let mut versions = Vec::new();
                 for file in &snapshot.files {
+                    if snapshot.operation.is_merge() && file.gitlink_sides().is_some() {
+                        rows.push((
+                            file.path.clone(),
+                            "Submodule · L current pointer / R incoming pointer".into(),
+                        ));
+                        continue;
+                    }
                     let state = match repository.conflict_file(&file.path).await {
                         Ok(data) => {
                             versions.push((file.path.clone(), data.version));
@@ -374,6 +384,49 @@ impl ConflictList {
             .await;
         }));
     }
+    fn selected_gitlink(&self) -> Option<&helix_vcs::git_tools::GitConflictFile> {
+        let (path, _) = self.rows.get(self.selected)?;
+        self.snapshot
+            .files
+            .iter()
+            .find(|file| file.path == *path && file.gitlink_sides().is_some())
+    }
+
+    fn stage_gitlink(
+        &self,
+        cx: &mut Context,
+        file: helix_vcs::git_tools::GitConflictFile,
+        incoming: bool,
+    ) {
+        if let Some(repository) = self.repository.clone() {
+            let operation = self.snapshot.operation.clone();
+            let instance = self.instance;
+            cx.jobs.add(
+                Job::with_callback(async move {
+                    let result = repository
+                        .resolve_gitlink(&operation, &file, incoming)
+                        .await;
+                    Ok(Callback::Editor(Box::new(move |editor| {
+                        match result {
+                            Ok(()) => {
+                                editor.set_status("Submodule pointer staged in the parent index")
+                            }
+                            Err(error) => editor.set_error(format!("{error:#}")),
+                        }
+                        job::dispatch_blocking(move |_, c| {
+                            if let Some(list) =
+                                c.find::<ConflictList>().filter(|l| l.instance == instance)
+                            {
+                                list.refresh();
+                            }
+                        });
+                    })))
+                })
+                .wait_before_exiting(),
+            );
+        }
+    }
+
     fn execute(&mut self, cx: &mut Context) {
         let Some(plan) = self.confirmation.take() else {
             return;
@@ -530,6 +583,19 @@ impl Component for ConflictList {
             }
             _ => return EventResult::Consumed(None),
         };
+        if let Some((file, incoming)) = self.gitlink_choice.take() {
+            match code {
+                KeyCode::Char('y') if trusted(cx.editor, &self.root) => {
+                    self.stage_gitlink(cx, file, incoming);
+                }
+                KeyCode::Esc | KeyCode::Char('n') => self.message = "Canceled".into(),
+                KeyCode::Char('y') => cx
+                    .editor
+                    .set_error("Git tools require a trusted workspace (:trust)"),
+                _ => self.gitlink_choice = Some((file, incoming)),
+            }
+            return EventResult::Consumed(None);
+        }
         if self.confirmation.is_some() {
             match code {
                 KeyCode::Char('y') => self.execute(cx),
@@ -560,6 +626,20 @@ impl Component for ConflictList {
                         .set_error("Git tools require a trusted workspace (:trust)");
                 }
             }
+            KeyCode::Char('L' | 'R')
+                if self.snapshot.operation.is_merge() && self.task.is_none() =>
+            {
+                if let Some(file) = self.selected_gitlink().cloned() {
+                    let incoming = code == KeyCode::Char('R');
+                    let (ours, theirs) = file.gitlink_sides().unwrap();
+                    let oid = if incoming { theirs } else { ours };
+                    self.message = format!(
+                        "Stage {} at {oid} in parent index? y/n",
+                        file.path.display()
+                    );
+                    self.gitlink_choice = Some((file, incoming));
+                }
+            }
             KeyCode::Char('f') => self.prepare(MergeAction::Finish, cx.editor),
             KeyCode::Char('a') => self.prepare(MergeAction::Abort, cx.editor),
             KeyCode::Enter => {
@@ -569,7 +649,12 @@ impl Component for ConflictList {
                     return EventResult::Consumed(None);
                 }
                 if let Some((path, _)) = self.rows.get(self.selected) {
-                    self.request_file(path.clone(), false, None);
+                    if self.snapshot.operation.is_merge() && self.selected_gitlink().is_some() {
+                        self.message =
+                            "Submodule conflict · L current pointer / R incoming pointer".into();
+                    } else {
+                        self.request_file(path.clone(), false, None);
+                    }
                 }
             }
             _ => {}
@@ -609,6 +694,7 @@ pub(crate) fn present_snapshot(
         pending_file: None,
         message: "Enter resolve · r refresh · f Finish Merge · a Abort Merge · q close".into(),
         confirmation: None,
+        gitlink_choice: None,
         confirm_scroll: 0,
         area: Rect::default(),
     };

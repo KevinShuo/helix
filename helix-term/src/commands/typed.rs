@@ -3412,6 +3412,19 @@ fn ai_doc_cancel(
     Ok(())
 }
 
+fn git_worktree(
+    cx: &mut compositor::Context,
+    args: Args,
+    event: PromptEvent,
+) -> anyhow::Result<()> {
+    if event == PromptEvent::Validate {
+        let directory = parse_first_arg_as_dir(&args, None)?;
+        let root = helix_stdx::path::canonicalize(directory);
+        crate::ui::git::open_worktree_buffer(cx.editor, root, Action::Replace)?;
+    }
+    Ok(())
+}
+
 fn ai_commit(_cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event == PromptEvent::Validate {
         let intent = args.join(" ");
@@ -3466,6 +3479,7 @@ pub const TYPABLE_COMMAND_LIST: &[TypableCommand] = &[
     TypableCommand { name: "ai-test-run", aliases: &[], doc: "Run saved generated tests; preview at most one compile/import repair", fun: ai_test_run, completer: CommandCompleter::none(), signature: Signature { positionals: (0, Some(0)), ..Signature::DEFAULT } },
     TypableCommand { name: "ai-test-show", aliases: &[], doc: "Show the latest generated test changes or execution report", fun: ai_test_show, completer: CommandCompleter::none(), signature: Signature { positionals: (0, Some(0)), ..Signature::DEFAULT } },
     TypableCommand { name: "ai-test-cancel", aliases: &[], doc: "Cancel AI test generation or execution, preserving accepted changes", fun: ai_test_cancel, completer: CommandCompleter::none(), signature: Signature { positionals: (0, Some(0)), ..Signature::DEFAULT } },
+    TypableCommand { name: "git-worktree", aliases: &[], doc: "Open a Git worktree buffer for repository commands", fun: git_worktree, completer: CommandCompleter::positional(&[completers::directory]), signature: Signature { positionals: (1, Some(1)), ..Signature::DEFAULT } },
     TypableCommand { name: "ai-commit", aliases: &[], doc: "Recommend files, stage and commit with Chinese or English Conventional Commits", fun: ai_commit, completer: CommandCompleter::none(), signature: Signature { positionals: (0, None), ..Signature::DEFAULT } },
     TypableCommand { name: "ai-commit-cancel", aliases: &[], doc: "Cancel AI commit analysis while preserving staged files and message", fun: ai_commit_cancel, completer: CommandCompleter::none(), signature: Signature { positionals: (0, Some(0)), ..Signature::DEFAULT } },
     TypableCommand { name: "ai-doc", aliases: &[], doc: "Generate a reST doc comment for the function at the cursor", fun: ai_doc, completer: CommandCompleter::none(), signature: Signature { positionals: (0, Some(0)), ..Signature::DEFAULT } },

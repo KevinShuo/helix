@@ -391,7 +391,7 @@ async fn commit_deleted_symlink_stays_metadata_only() {
 }
 
 #[tokio::test]
-async fn commit_never_reads_untracked_nested_git_directory_as_text() {
+async fn submodule_commit_is_scoped_and_parent_stages_only_the_gitlink() {
     let r = Repo::new();
     r.initial();
     let nested = Repo::new();
@@ -422,11 +422,25 @@ async fn commit_never_reads_untracked_nested_git_directory_as_text() {
     child(&["config", "user.email", "test@example.test"]);
     child(&["config", "commit.gpgsign", "false"]);
     fs::write(r.path().join("sub/a"), "first\n").unwrap();
-    child(&["add", "a"]);
-    child(&["commit", "-m", "first"]);
     let git = r.open().await;
+    let dirty = git.commit_snapshot().await.unwrap();
+    assert!(dirty.files[0].submodule && !dirty.files[0].unstaged && !dirty.files[0].staged);
+    assert!(git.stage_files(&dirty, &[0]).await.is_err());
+    let file = r.path().join("sub/a");
+    let sub = GitRepository::open(file.clone(), true).await.unwrap();
+    assert!(!git.same_worktree(&sub));
+    for trust in [false, true] {
+        let bytes = crate::git::get_diff_base(&file, trust).unwrap();
+        assert_eq!(std::str::from_utf8(&bytes).unwrap().trim_end(), "base");
+    }
+    let inside = sub.commit_snapshot().await.unwrap();
+    assert_eq!(inside.files[0].path, Path::new("a"));
+    let inside = sub.stage_files(&inside, &[0]).await.unwrap();
+    sub.commit_staged(&inside, "first").await.unwrap();
     let s = git.commit_snapshot().await.unwrap();
-    assert!(!s.files[0].ai_eligible);
+    assert!(s.files[0].ai_eligible);
+    assert!(s.files[0].worktree_diff.contains("+Subproject commit"));
+    assert!(!s.files[0].worktree_diff.contains("+first"));
     fs::write(r.path().join("sub/a"), "second\n").unwrap();
     child(&["add", "a"]);
     child(&["commit", "-m", "second"]);
@@ -434,6 +448,31 @@ async fn commit_never_reads_untracked_nested_git_directory_as_text() {
         git.stage_files(&s, &[0]).await.is_err(),
         "Submodule HEAD changed after preview"
     );
+    let fresh = git.commit_snapshot().await.unwrap();
+    let staged = git.stage_files(&fresh, &[0]).await.unwrap();
+    assert!(staged.files[0].staged_diff.contains("+Subproject commit"));
+    let parent = git
+        .commit_staged(&staged, "update submodule")
+        .await
+        .unwrap();
+    let recorded = git.file_at(&parent.oid, Path::new("sub")).await.unwrap();
+    assert_eq!(
+        String::from_utf8(recorded).unwrap().trim_end(),
+        format!(
+            "Subproject commit {}",
+            r.git(&["-C", "sub", "rev-parse", "HEAD"])
+        )
+    );
+    r.git(&["rm", "--cached", "sub"]);
+    let removed = git.commit_snapshot().await.unwrap();
+    let deleted = removed
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("sub") && f.staged)
+        .unwrap();
+    assert!(deleted.ai_eligible && deleted.staged_diff.contains("-Subproject commit"));
+    let untracked = removed.files.iter().find(|f| f.untracked).unwrap();
+    assert!(!untracked.ai_eligible && untracked.worktree_diff.is_empty());
 }
 
 #[tokio::test]

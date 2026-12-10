@@ -543,6 +543,17 @@ impl GitPanel {
         }
         if !historical {
             let path = repository.root().join(&file.path);
+            if path.is_dir() {
+                match open_worktree_buffer(editor, path.clone(), Action::Replace) {
+                    Ok(()) if trusted(editor, &path) => self.resolve_open(path, OpenAction::Status),
+                    Ok(()) => {
+                        self.release_editor();
+                        editor.set_status("Use :trust to enable Git tools in this worktree");
+                    }
+                    Err(error) => editor.set_error(error.to_string()),
+                }
+                return EventResult::Consumed(None);
+            }
             if !path.is_file() {
                 editor.set_error(
                     "File does not exist in the working tree; use O to open its revision",
@@ -581,7 +592,10 @@ impl GitPanel {
                             return;
                         }
                         let contents = String::from_utf8_lossy(&bytes);
-                        editor.new_file(Action::VerticalSplit);
+                        editor.new_git_worktree_buffer(
+                            repository.root().to_owned(),
+                            Action::VerticalSplit,
+                        );
                         let (view, doc) = helix_view::current!(editor);
                         let change = Transaction::change(
                             doc.text(),

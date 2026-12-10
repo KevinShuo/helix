@@ -179,6 +179,21 @@ pub(crate) fn open(cx: &mut crate::commands::Context, action: OpenAction) {
     }));
 }
 
+pub(crate) fn open_worktree_buffer(
+    editor: &mut Editor,
+    root: PathBuf,
+    action: helix_view::editor::Action,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        root.join(".git").exists(),
+        "Select an initialized Git worktree: {}",
+        root.display()
+    );
+    editor.leave_merge(helix_view::merge::MergeLeave::KeepDraft)?;
+    editor.new_git_worktree_buffer(root, action);
+    Ok(())
+}
+
 pub(crate) fn trusted(editor: &Editor, path: &std::path::Path) -> bool {
     editor
         .workspace_trust
@@ -1021,7 +1036,14 @@ impl Component for GitPanel {
                         .details
                         .files
                         .get(self.selected_file)
-                        .is_some_and(|file| self.is_conflict(file))
+                        .is_some_and(|file| {
+                            self.is_conflict(file)
+                                || (matches!(self.target, GitTarget::WorkingTree)
+                                    && self
+                                        .repository
+                                        .as_ref()
+                                        .is_some_and(|repo| repo.root().join(&file.path).is_dir()))
+                        })
                     {
                         return self.open_selected_file(false, cx.editor);
                     }

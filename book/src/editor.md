@@ -215,7 +215,7 @@ larger `max-input-bytes` and model context to fit the final summaries; summaries
 and diffs are never truncated to fit. Configured/local analysis uses at most 64
 logical model calls. Automatic DeepSeek uses up to 256, with up to three HTTP
 attempts per call for recognized input/context limits. Large diffs,
-binary files, symlinks, submodules and common credential paths require manual
+binary files, symlinks, untracked nested repositories and common credential paths require manual
 review; their contents are not sent to the model. These heuristics cannot
 identify every secret. The configured provider receives eligible diffs when
 you explicitly request analysis. Ignored files are not added.

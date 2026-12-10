@@ -29,6 +29,7 @@
 | `:ai-test-run` | Run saved generated tests; preview at most one compile/import repair |
 | `:ai-test-show` | Show the latest generated test changes or execution report |
 | `:ai-test-cancel` | Cancel AI test generation or execution, preserving accepted changes |
+| `:git-worktree` | Open a Git worktree buffer for repository commands |
 | `:ai-commit` | Recommend files, stage and commit with Chinese or English Conventional Commits |
 | `:ai-commit-cancel` | Cancel AI commit analysis while preserving staged files and message |
 | `:ai-doc` | Generate a reST doc comment for the function at the cursor |
