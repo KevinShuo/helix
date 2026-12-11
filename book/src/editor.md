@@ -1289,6 +1289,9 @@ after a block opener or on an indented blank line with useful preceding context.
 Predictions appear automatically after the same debounce; `Shift-Right` accepts
 the whole preview as one undo step. Typing or moving discards pending predictions.
 Empty files and ambiguous top-level blank lines do not trigger block predictions.
+Nothing is predicted directly below `return`, `raise`, `break`, `continue` or
+`pass`, except in Python once the blank line is dedented from that statement and
+the enclosing block therefore continues.
 The separate `prediction-lines` and `prediction-tokens` limits leave ordinary
 partial-line completion limits unchanged. Overlong/truncated blocks are rejected
 whole. Existing code after the cursor and document line endings are preserved.
@@ -1410,6 +1413,15 @@ combined; the exact typed current line takes priority. A usable complete small
 member list can reject an invented first member name. Incomplete/large/unfamiliar
 lists are hints only, and the model can still make incorrect logic/argument choices.
 
+In `gap`, `line` and next-line prompts, a function or method found around the
+cursor by the syntax tree is shown to the model last and by itself, after the
+rest of the `prefix-chars`/`suffix-chars` window as reference. Small models
+otherwise answer for the wrong position or ignore the function's own contract
+more often as unrelated code around it grows. The source stays whole when no
+enclosing function is found, when it is longer than 8000 characters or reaches
+outside the window, or when fewer than 400 characters of other code surround it.
+`contrib/ai-completion-eval.md` describes how to measure this on long files.
+
 For fewer speculative suggestions, set `conservative = true`. This uses current-
 line prompting for `insertion`/`line`, or the explicitly selected `gap` strategy.
 Gap requests also use current-line prompting when authoritative language-server
@@ -1426,6 +1438,9 @@ Consequently some partial identifiers at that boundary will receive no suggestio
 Python block-header colons suppress requests; lambda, slice and dictionary colons
 remain eligible. Gap mode rejects repeated typed prefixes/partial words, extra
 lines and unbalanced fragments, so it can omit valid complex continuations.
+A member separator repeated at the cursor is removed instead: `->` and `::`
+always, and `.` only when the file then parses without errors, since a doubled
+dot can be a range.
 Line mode tolerates omitted leading indentation when all typed code matches.
 The recommended profile uses a downloaded [Qwen3.5-9B Q6_K](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF).
 The repository includes an executable evaluation recipe in `contrib/ai-completion-eval.md`.

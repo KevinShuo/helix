@@ -1,0 +1,98 @@
+[
+  {
+    "id": "ctx_keyword_helper",
+    "language": "python",
+    "code": "def render_cell(value, *, width, align=\"left\"):\n    text = str(value)\n    return text.rjust(width) if align == \"right\" else text.ljust(width)\n\n\ndef render_amount(amount, column_width):\n    # Amounts are right-aligned in a column of column_width characters.\n    return render_cell(amount, <CURSOR>)\n",
+    "reference": "width=column_width, align=\"right\"",
+    "checks": "assert render_amount(42, 6) == \"    42\" and render_amount(7, 3) == \"  7\"\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_constant_names",
+    "language": "python",
+    "code": "MAX_TITLE_CHARS = 48\nELLIPSIS = \"...\"\n\n\ndef short_title(title):\n    # A longer title is cut so that, with the ellipsis, it is exactly the limit long.\n    if len(title) <= MAX_TITLE_CHARS:\n        return title\n    return title[:<CURSOR>] + ELLIPSIS\n",
+    "reference": "MAX_TITLE_CHARS - len(ELLIPSIS)",
+    "checks": "t = 'x' * 60\nassert short_title(t) == 'x' * 45 + '...' and short_title('ab') == 'ab' and short_title('y' * 48) == 'y' * 48\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_dataclass_field",
+    "language": "python",
+    "code": "import dataclasses\n\n\n@dataclasses.dataclass\nclass Reading:\n    sensor_id: str\n    celsius: float\n    taken_at: int\n\n\ndef to_fahrenheit(reading):\n    # Same sensor and time, with the temperature converted to Fahrenheit.\n    return (reading.sensor_id, <CURSOR>, reading.taken_at)\n",
+    "reference": "reading.celsius * 9 / 5 + 32",
+    "checks": "assert to_fahrenheit(Reading('a', 100.0, 5)) == ('a', 212.0, 5) and to_fahrenheit(Reading('b', -40.0, 1))[1] == -40.0\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_enum_member",
+    "language": "python",
+    "code": "import enum\n\n\nclass Phase(enum.Enum):\n    QUEUED = \"queued\"\n    RUNNING = \"running\"\n    SETTLED = \"settled\"\n\n\ndef is_finished(phase):\n    # Only a job in the last phase is finished.\n    return phase is <CURSOR>\n",
+    "reference": "Phase.SETTLED",
+    "checks": "assert is_finished(Phase.SETTLED) and not is_finished(Phase.RUNNING) and not is_finished(Phase.QUEUED)\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_helper_result",
+    "language": "python",
+    "code": "def split_version(text):\n    \"\"\"Return (major, minor) as integers from text such as 'v3.12'.\"\"\"\n    major, minor = text.lstrip(\"v\").split(\".\")\n    return int(major), int(minor)\n\n\ndef is_newer(candidate, current):\n    # Compare whole versions, not strings: v3.9 is older than v3.12.\n    return <CURSOR>\n",
+    "reference": "split_version(candidate) > split_version(current)",
+    "checks": "assert is_newer('v3.12', 'v3.9') and not is_newer('v3.9', 'v3.12') and not is_newer('v2.0', 'v2.0') and is_newer('v10.0', 'v9.9')\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_helper_below",
+    "language": "python",
+    "code": "def total_weight(parcels):\n    # Sum the weight of every parcel in grams, using the shared converter.\n    return sum(<CURSOR> for parcel in parcels)\n\n\ndef grams(parcel):\n    \"\"\"Weight of one (amount, unit) parcel in grams; unit is 'g' or 'kg'.\"\"\"\n    amount, unit = parcel\n    return amount * 1000 if unit == \"kg\" else amount\n",
+    "reference": "grams(parcel)",
+    "checks": "assert total_weight([(2, 'kg'), (250, 'g')]) == 2250 and total_weight([]) == 0\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_import_alias",
+    "language": "python",
+    "code": "import collections as cl\n\n\ndef tally(words):\n    # Count occurrences; the result maps each word to its count.\n    return dict(<CURSOR>)\n",
+    "reference": "cl.Counter(words)",
+    "checks": "assert tally(['a', 'b', 'a']) == {'a': 2, 'b': 1} and tally([]) == {}\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_sibling_method_state",
+    "language": "python",
+    "code": "class RateWindow:\n    def __init__(self, capacity):\n        self._capacity = capacity\n        self._stamps = []\n\n    def record(self, stamp):\n        self._stamps.append(stamp)\n        del self._stamps[: -self._capacity]\n\n    def span(self):\n        # Seconds between the oldest and newest retained stamp; 0 when fewer than two.\n        if len(self._stamps) < 2:\n            return 0\n        return <CURSOR>\n",
+    "reference": "self._stamps[-1] - self._stamps[0]",
+    "checks": "w = RateWindow(3)\nassert w.span() == 0\nfor s in (1, 4, 9, 11): w.record(s)\nassert w.span() == 7\n",
+    "split": "development"
+  },
+  {
+    "id": "ctx_cpp_struct_fields",
+    "language": "cpp",
+    "code": "struct Extent {\n    int first_line;\n    int line_count;\n};\n\nint last_line(const Extent& extent) {\n    // Zero-based index of the final line covered by a non-empty extent.\n    return <CURSOR>;\n}\n",
+    "reference": "extent.first_line + extent.line_count - 1",
+    "checks": "assert(last_line(Extent{3, 4}) == 6); assert(last_line(Extent{0, 1}) == 0); return 0;",
+    "split": "development"
+  },
+  {
+    "id": "ctx_cpp_helper_order",
+    "language": "cpp",
+    "code": "// Limit value to [low, high]. The bounds come first.\nint bounded(int low, int high, int value) {\n    return value < low ? low : (value > high ? high : value);\n}\n\nint volume_percent(int requested) {\n    // Volume is limited to 0..100.\n    return bounded(<CURSOR>);\n}\n",
+    "reference": "0, 100, requested",
+    "checks": "assert(volume_percent(150) == 100); assert(volume_percent(-5) == 0); assert(volume_percent(40) == 40); return 0;",
+    "split": "development"
+  },
+  {
+    "id": "ctx_cpp_enum_member",
+    "language": "cpp",
+    "code": "enum class Mode { Idle, Draining, Sealed };\n\nbool accepts_writes(Mode mode) {\n    // Writes are refused once the store is draining or sealed.\n    return mode == <CURSOR>;\n}\n",
+    "reference": "Mode::Idle",
+    "checks": "assert(accepts_writes(Mode::Idle)); assert(!accepts_writes(Mode::Draining)); assert(!accepts_writes(Mode::Sealed)); return 0;",
+    "split": "development"
+  },
+  {
+    "id": "ctx_cpp_constants",
+    "language": "cpp",
+    "code": "constexpr int kHeaderBytes = 12;\nconstexpr int kTrailerBytes = 4;\n\nint payload_bytes(int frame_bytes) {\n    // A frame is a header, the payload, then a trailer.\n    return frame_bytes - <CURSOR>;\n}\n",
+    "reference": "kHeaderBytes - kTrailerBytes",
+    "checks": "assert(payload_bytes(40) == 24); assert(payload_bytes(16) == 0); return 0;",
+    "split": "development"
+  }
+]

@@ -49,12 +49,12 @@ pub(super) fn eligible(context: &CompletionContext) -> bool {
     if !typed.trim().is_empty() {
         return block_opener(typed.trim(), &context.language);
     }
-    let previous = context.prefix[..context.prefix.len() - typed.len()]
+    let previous_line = context.prefix[..context.prefix.len() - typed.len()]
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
-        .unwrap_or_default()
-        .trim();
+        .unwrap_or_default();
+    let previous = previous_line.trim();
     if previous.is_empty() {
         return false;
     }
@@ -82,7 +82,12 @@ pub(super) fn eligible(context: &CompletionContext) -> bool {
         keyword,
         "return" | "raise" | "throw" | "break" | "continue" | "pass"
     ) {
-        return false;
+        // Nothing follows an exit at its own depth. Once the line below is
+        // dedented from it, an indentation-delimited outer block continues.
+        let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+        return context.language == "python"
+            && indent(typed) < indent(previous_line)
+            && balanced_line_fragment(previous);
     }
     (context.language == "python"
         && ["\"\"\"", "'''"]
@@ -156,12 +161,33 @@ pub(super) const INSTRUCTIONS: &str = "Predict the immediately following complet
 
 pub(super) fn prompt(context: &CompletionContext, prefix: &str, max_lines: u32) -> String {
     let typed = context.prefix.rsplit('\n').next().unwrap_or_default();
-    format!("File: {}\nLanguage: {}\nSource:\n```{}\n{}<CURSOR>{}\n```\nPredict at most {} complete lines. The current line is {}. Return the predicted lines with their full indentation; the editor will preserve existing whitespace and insert a newline after a block opener. Do not include the opener or the following suffix.", context.filename, context.language, context.language, prefix, context.suffix, max_lines.clamp(1, 12), serde_json::json!(typed))
+    format!("File: {}\nLanguage: {}\n{}\nPredict at most {} complete lines. The current line is {}. Return the predicted lines with their full indentation; the editor will preserve existing whitespace and insert a newline after a block opener. Do not include the opener or the following suffix.", context.filename, context.language, super::client::source_block(context, prefix, "Source:"), max_lines.clamp(1, 12), serde_json::json!(typed))
+}
+
+/// Where a block starts repeating the closing syntax that follows the cursor.
+fn copied_closing_suffix(block: &str, suffix: &str) -> Option<usize> {
+    block.char_indices().find_map(|(index, _)| {
+        let overlap = &block[index..];
+        (suffix.starts_with(overlap)
+            && overlap
+                .chars()
+                .all(|ch| ch.is_whitespace() || ")]},;".contains(ch)))
+        .then_some(index)
+    })
 }
 
 pub(super) fn clean(content: &str, context: &CompletionContext, max_lines: u32) -> Option<String> {
     let raw = unwrap_completion(content)?.replace("\r\n", "\n");
     let raw = raw.trim_matches(['\r', '\n']);
+    let suffix = context.suffix.replace("\r\n", "\n");
+    // A reply without its first line's indentation can still end with the
+    // closing brace that follows the cursor. Left in place, that brace reads
+    // as a relatively indented line and is moved inside the block. Remove the
+    // copy first, unless it closes something the reply itself opened.
+    let raw = match copied_closing_suffix(raw, &suffix) {
+        Some(cut) if balanced_line_fragment(&raw[..cut]) => &raw[..cut],
+        _ => raw,
+    };
     let typed = context.prefix.rsplit('\n').next().unwrap_or_default();
     let normalized;
     let raw = if raw.starts_with(|ch: char| !ch.is_whitespace()) {
@@ -211,19 +237,8 @@ pub(super) fn clean(content: &str, context: &CompletionContext, max_lines: u32) 
     {
         return None;
     }
-    let suffix = context.suffix.replace("\r\n", "\n");
     // Trim only an exact copied closing-syntax suffix. Never hide copied code.
-    let cut = raw
-        .char_indices()
-        .find_map(|(index, _)| {
-            let overlap = &raw[index..];
-            (suffix.starts_with(overlap)
-                && overlap
-                    .chars()
-                    .all(|ch| ch.is_whitespace() || ")]},;".contains(ch)))
-            .then_some(index)
-        })
-        .unwrap_or(raw.len());
+    let cut = copied_closing_suffix(raw, &suffix).unwrap_or(raw.len());
     let block = raw[..cut].trim_end_matches(['\r', '\n']);
     let lines: Vec<_> = block.lines().collect();
     if lines.is_empty() || lines.len() > max_lines.clamp(1, 12) as usize {
@@ -275,5 +290,71 @@ pub(super) fn clean(content: &str, context: &CompletionContext, max_lines: u32) 
         Some(block.strip_prefix(typed)?.to_owned())
     } else {
         Some(format!("\n{block}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(language: &str, prefix: &str, suffix: &str) -> CompletionContext {
+        CompletionContext {
+            filename: format!("sample.{language}"),
+            language: language.into(),
+            indent_unit: "    ",
+            prefix: prefix.into(),
+            suffix: suffix.into(),
+            supporting: String::new(),
+            members: None,
+            scope: None,
+        }
+    }
+
+    #[test]
+    fn copied_closing_brace_is_removed_before_indentation_is_judged() {
+        let ctx = context("cpp", "bool high(unsigned word) {\n    ", "\n}\n");
+        for reply in [
+            "return (word >> 31) & 1;\n}",
+            "    return (word >> 31) & 1;\n}",
+            "return (word >> 31) & 1;",
+        ] {
+            assert_eq!(
+                clean(reply, &ctx, 6).as_deref(),
+                Some("return (word >> 31) & 1;"),
+                "{reply:?}"
+            );
+        }
+        // A block opened by the reply keeps its own brace.
+        for reply in [
+            "if (word) {\n    work();\n}",
+            "if (word) {\n    work();\n}\n}",
+            "    if (word) {\n        work();\n    }\n}",
+        ] {
+            assert_eq!(
+                clean(reply, &ctx, 6).as_deref(),
+                Some("if (word) {\n        work();\n    }"),
+                "{reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_prediction_continues_an_outer_block_after_a_dedent() {
+        let python = |prefix: &str| eligible(&context("python", prefix, "\n"));
+        assert!(python(
+            "def span(self):\n    if empty:\n        return 0\n    "
+        ));
+        // Nothing follows an exit at its own depth, or at the top level.
+        assert!(!python(
+            "def span(self):\n    if empty:\n        return 0\n        "
+        ));
+        assert!(!python("def span(self):\n    return 0\n    "));
+        assert!(!python("def span(self):\n    return 0\n"));
+        // Braces, not indentation, end a block in other languages.
+        assert!(!eligible(&context(
+            "cpp",
+            "int f() {\n    if (x)\n        return 0;\n    ",
+            "\n}\n"
+        )));
     }
 }
