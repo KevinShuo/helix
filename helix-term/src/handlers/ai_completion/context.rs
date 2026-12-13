@@ -27,23 +27,9 @@ pub(super) fn compact_prefix_start(
             "function_definition" | "function_declaration" | "function_item"
         )
     };
-    // The last token can be a syntax error mid-expression. Anchor the lookup
-    // on the first code token on the current (or last nonblank) line instead.
-    let anchor = text
-        .chars_at(cursor)
-        .reversed()
-        .take(window)
-        .position(|ch| !ch.is_whitespace());
-    let Some(last) = anchor.map(|n| cursor - n - 1) else {
+    let Some(point) = line_anchor(text, cursor, window) else {
         return floor;
     };
-    let line = text.line_to_char(text.char_to_line(last)).max(floor);
-    let point = line
-        + text
-            .slice(line..=last)
-            .chars()
-            .take_while(|c| c.is_whitespace())
-            .count();
     let byte = text.char_to_byte(point) as u32;
     let Some(leaf) = syntax.named_descendant_for_byte_range(byte, byte + 1) else {
         return floor;
@@ -100,6 +86,142 @@ pub(super) fn compact_prefix_start(
         prev = node.prev_named_sibling();
     }
     floor
+}
+
+/// The last token can be a syntax error mid-expression. Anchor a lookup on the
+/// first code token of the current (or last nonblank) line instead.
+fn line_anchor(text: RopeSlice, cursor: usize, window: usize) -> Option<usize> {
+    let floor = cursor.saturating_sub(window);
+    let blank = text
+        .chars_at(cursor)
+        .reversed()
+        .take(window)
+        .position(|ch| !ch.is_whitespace())?;
+    let last = cursor - blank - 1;
+    let line = text.line_to_char(text.char_to_line(last)).max(floor);
+    Some(
+        line + text
+            .slice(line..=last)
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .count(),
+    )
+}
+
+fn indent_width(text: RopeSlice, line: usize) -> usize {
+    text.line(line)
+        .chars()
+        .take_while(|ch| matches!(ch, ' ' | '\t'))
+        .count()
+}
+
+/// Char range of the outermost function or method around the cursor, together
+/// with its decorators, template header and attached comments. Classes are
+/// not items: a method's siblings stay ordinary surrounding source.
+pub(super) fn enclosing_item(
+    text: RopeSlice,
+    syntax: Option<&Syntax>,
+    cursor: usize,
+) -> Option<std::ops::Range<usize>> {
+    const SEARCH_CHARS: usize = 4000;
+    let anchor = line_anchor(text, cursor, SEARCH_CHARS)?;
+    let byte = text.char_to_byte(anchor) as u32;
+    let leaf = syntax?.named_descendant_for_byte_range(byte, byte + 1)?;
+    let mut item = std::iter::successors(Some(leaf), |node| node.parent())
+        .take(64)
+        .filter(|node| {
+            matches!(
+                node.kind(),
+                "function_definition"
+                    | "function_item"
+                    | "function_declaration"
+                    | "method_definition"
+                    | "method_declaration"
+                    | "constructor_declaration"
+            )
+        })
+        .last()?;
+    while let Some(parent) = item.parent().filter(|parent| {
+        matches!(
+            parent.kind(),
+            "decorated_definition" | "template_declaration" | "export_statement"
+        )
+    }) {
+        item = parent;
+    }
+    let first = attached_comments(text, &item, SEARCH_CHARS);
+    let start = text.byte_to_char(first.start_byte() as usize);
+    let start_line = text.char_to_line(start);
+    let line_start = text.line_to_char(start_line);
+    // Keep the first line's indentation with the rest of the item.
+    let start = if text
+        .slice(line_start..start)
+        .chars()
+        .all(char::is_whitespace)
+    {
+        line_start
+    } else {
+        start
+    };
+    let mut end = text.byte_to_char(item.end_byte() as usize);
+    if cursor > end {
+        // An indented suite ends at its last statement, before any trailing
+        // whitespace. A cursor after that on the same line, or on a later and
+        // deeper indented line, is still writing the suite. A cursor after a
+        // closing brace or at the item's own indentation has left it.
+        let line = text.char_to_line(cursor);
+        let inside = if line == text.char_to_line(end) {
+            end.checked_sub(1).map(|last| text.char(last)) != Some('}')
+        } else {
+            indent_width(text, line) > indent_width(text, start_line)
+        };
+        if !inside
+            || text
+                .slice(end..cursor)
+                .chars()
+                .any(|ch| !ch.is_whitespace())
+        {
+            return None;
+        }
+        end = cursor;
+    }
+    (start <= cursor).then_some(start..end)
+}
+
+/// The first comment of a contiguous block directly above a declaration, or
+/// the declaration itself. A blank line or other syntax is a boundary.
+fn attached_comments<'a>(text: RopeSlice, declaration: &Node<'a>, budget: usize) -> Node<'a> {
+    let mut first = declaration.clone();
+    for _ in 0..8 {
+        let Some(previous) = first.prev_named_sibling() else {
+            break;
+        };
+        if !matches!(
+            previous.kind(),
+            "comment" | "line_comment" | "block_comment"
+        ) {
+            break;
+        }
+        let start = text.byte_to_char(previous.start_byte() as usize);
+        let line_start = text.line_to_char(text.char_to_line(start));
+        if start - line_start > budget
+            || text
+                .slice(line_start..start)
+                .chars()
+                .any(|ch| !ch.is_whitespace())
+        {
+            break;
+        }
+        let gap = text.byte_slice(previous.end_byte() as usize..first.start_byte() as usize);
+        if gap.len_bytes() > budget * 4
+            || gap.chars().any(|ch| !ch.is_whitespace())
+            || gap.chars().filter(|ch| *ch == '\n').count() > 1
+        {
+            break;
+        }
+        first = previous;
+    }
+    first
 }
 
 pub(super) fn member_stem(prefix: &str) -> Option<&str> {
@@ -536,38 +658,9 @@ fn add_contract_notes(
         }
     }
 
-    // Only a contiguous comment block directly attached to this declaration.
-    // A blank line or other syntax is a boundary; never search past it.
-    let mut first = declaration.clone();
-    for _ in 0..8 {
-        let Some(previous) = first.prev_named_sibling() else {
-            break;
-        };
-        if !matches!(
-            previous.kind(),
-            "comment" | "line_comment" | "block_comment"
-        ) {
-            break;
-        }
-        let start = text.byte_to_char(previous.start_byte() as usize);
-        let line_start = text.line_to_char(text.char_to_line(start));
-        if start - line_start > budget
-            || text
-                .slice(line_start..start)
-                .chars()
-                .any(|ch| !ch.is_whitespace())
-        {
-            break;
-        }
-        let gap = text.byte_slice(previous.end_byte() as usize..first.start_byte() as usize);
-        if gap.len_bytes() > budget * 4
-            || gap.chars().any(|ch| !ch.is_whitespace())
-            || gap.chars().filter(|ch| *ch == '\n').count() > 1
-        {
-            break;
-        }
-        first = previous;
-    }
+    // Only a contiguous comment block directly attached to this declaration;
+    // never search past it.
+    let first = attached_comments(text, declaration, budget);
     if &first != declaration {
         let start = text.byte_to_char(first.start_byte() as usize);
         let end = text.byte_to_char(declaration.start_byte() as usize);
@@ -608,6 +701,96 @@ mod tests {
         )
         .unwrap();
         source_notes(text.slice(..), Some(&syntax), cursor, budget)
+    }
+
+    /// The enclosing item for a source whose cursor is marked with `|`.
+    fn item(language: &str, marked: &str) -> Option<String> {
+        let loader = helix_core::config::default_lang_loader();
+        let (before, after) = marked.split_once('|').unwrap();
+        let text = Rope::from(format!("{before}{after}"));
+        let syntax = Syntax::new(
+            text.slice(..),
+            loader.language_for_name(language).unwrap(),
+            &loader,
+        )
+        .unwrap();
+        enclosing_item(text.slice(..), Some(&syntax), before.chars().count())
+            .map(|range| text.slice(range).to_string())
+    }
+
+    #[test]
+    fn enclosing_item_is_the_function_with_its_attached_lines() {
+        // An unfinished member access must not hide the function around it.
+        assert_eq!(
+            item(
+                "python",
+                "import os\n\n\n# 说明\n@cache\ndef clean(record):\n    \"\"\"Strip it.\"\"\"\n    return record.|\n\n\ndef later():\n    pass\n"
+            )
+            .as_deref(),
+            Some("# 说明\n@cache\ndef clean(record):\n    \"\"\"Strip it.\"\"\"\n    return record.")
+        );
+        // A suite ends before trailing whitespace on its last line.
+        assert_eq!(
+            item("python", "x = 1\n\ndef total(items):\n    return |\n").as_deref(),
+            Some("def total(items):\n    return ")
+        );
+        assert_eq!(
+            item(
+                "python",
+                "def total(items):\n    value = 1\n    |\n\nx = 2\n"
+            )
+            .as_deref(),
+            Some("def total(items):\n    value = 1\n    ")
+        );
+        // A method is the item; its class and sibling methods are not.
+        assert_eq!(
+            item(
+                "python",
+                "class Window:\n    def first(self):\n        return 1\n\n    def span(self):\n        return self.|\n\n    def last(self):\n        return 3\n"
+            )
+            .as_deref(),
+            Some("    def span(self):\n        return self.")
+        );
+        // The outermost function keeps a nested one together with its owner.
+        assert_eq!(
+            item(
+                "python",
+                "def outer(items):\n    def key(item):\n        return item.|\n    return sorted(items, key=key)\n"
+            )
+            .as_deref(),
+            Some("def outer(items):\n    def key(item):\n        return item.\n    return sorted(items, key=key)")
+        );
+        assert_eq!(
+            item(
+                "cpp",
+                "int unrelated; // not attached\n\n/// Smallest value.\n/// Zero when empty.\nint least(const int* values, int count) {\n    return |;\n}\n\nint later() { return 0; }\n"
+            )
+            .as_deref(),
+            Some("/// Smallest value.\n/// Zero when empty.\nint least(const int* values, int count) {\n    return ;\n}")
+        );
+        assert_eq!(
+            item("rust", "struct Point;\n\nimpl Point {\n    fn norm(&self) -> f64 {\n        self.|\n    }\n}\n").as_deref(),
+            Some("    fn norm(&self) -> f64 {\n        self.\n    }")
+        );
+    }
+
+    #[test]
+    fn enclosing_item_excludes_a_cursor_that_has_left_the_function() {
+        for (language, marked) in [
+            ("python", "def total(items):\n    return 1\n|\n"),
+            ("python", "def total(items):\n    return 1\n\nvalue = |\n"),
+            (
+                "python",
+                "class Window:\n    def span(self):\n        return 1\n    |\n",
+            ),
+            ("cpp", "int least() {\n    return 0;\n} |\n"),
+            ("cpp", "int least() {\n    return 0;\n}\n\nint value = |;\n"),
+            ("python", "|def total(items):\n    return 1\n"),
+        ] {
+            assert_eq!(item(language, marked), None, "{marked}");
+        }
+        let text = Rope::from("def total(items):\n    return ");
+        assert_eq!(enclosing_item(text.slice(..), None, text.len_chars()), None);
     }
 
     #[test]

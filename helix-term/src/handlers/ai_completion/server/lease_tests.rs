@@ -507,7 +507,7 @@ async fn local_generation_live_installed_runtime_restores_completion_after_commi
         super::super::client::complete(config, model, &super::super::client::CompletionContext {
             filename: "synthetic/add.py".into(), language: "python".into(), indent_unit: "    ",
             prefix: "def add(a: int, b: int) -> int:\n    \"\"\"Return the sum of a and b.\"\"\"\n    return a + ".into(),
-            suffix: "\n".into(), supporting: String::new(), members: None,
+            suffix: "\n".into(), supporting: String::new(), members: None, scope: None,
         }).await?.ok_or_else(|| anyhow::anyhow!("9B did not offer the contract-defined continuation"))
     }
     let completion_before = probe_completion(&config.ai_completion, &baseline).await;

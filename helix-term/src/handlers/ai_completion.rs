@@ -150,6 +150,7 @@ fn request(editor: &mut Editor, entering: bool) {
         language: doc.language_name().unwrap_or("").into(),
         indent_unit: doc.indent_style.as_str(),
         members: None,
+        scope: None,
         supporting: if config.conservative {
             context::source_notes(
                 doc.text().slice(..),
@@ -166,6 +167,10 @@ fn request(editor: &mut Editor, entering: bool) {
             .slice(cursor..(cursor + config.suffix_chars.min(16_000)).min(doc.text().len_chars()))
             .to_string(),
     };
+    context.set_scope(
+        context::enclosing_item(doc.text().slice(..), doc.syntax(), cursor),
+        cursor,
+    );
     let anticipated = compact_cpu
         .then(|| {
             prediction::anticipated_edit(
@@ -333,21 +338,21 @@ fn request(editor: &mut Editor, entering: bool) {
                     .await?
                 }
             };
-            let Some(text) = text else {
+            let Some(mut text) = text else {
                 if blank_line {
                     log::debug!("AI next line: no candidate after model filtering");
                 }
                 return Ok(None);
             };
             if let Some((mut source, language)) = syntax_snapshot {
-                let proposed = text.clone();
+                let proposed = text;
                 let mut cursor = cursor;
                 if let Some(edit) = &anticipated {
                     source.insert(cursor, edit);
                     cursor += edit.chars().count();
                 }
-                let valid = tokio::task::spawn_blocking(move || {
-                    validation::check(
+                let accepted = tokio::task::spawn_blocking(move || {
+                    validation::accept(
                         source,
                         cursor,
                         &proposed,
@@ -357,13 +362,15 @@ fn request(editor: &mut Editor, entering: bool) {
                     )
                 })
                 .await
-                .unwrap_or(false);
-                if !valid {
+                .ok()
+                .flatten();
+                let Some(accepted) = accepted else {
                     if blank_line {
                         log::debug!("AI next line: rejected by syntax check");
                     }
                     return Ok(None);
-                }
+                };
+                text = accepted;
             }
             Ok::<_, anyhow::Error>(Some(text))
         };
