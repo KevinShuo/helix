@@ -174,6 +174,23 @@ pub(crate) fn jump(
     }
     let range = lsp_range_to_range(&text, location, problem.encoding)
         .context("Problem position is out of bounds; refresh diagnostics or rebuild")?;
+    // Keep the log and its cursor available for the next diagnostic.
+    let build = &editor.problems.compilation;
+    if matches!(action, Action::Replace)
+        && build.log_document == Some(editor.tree.get(editor.tree.focus).doc)
+    {
+        let target = editor.document_by_path(&problem.path).map(|doc| doc.id());
+        let source = editor
+            .tree
+            .views()
+            .filter(|(v, _)| Some(v.doc) != build.log_document)
+            .filter(|(v, _)| Some(v.doc) == target || Some(v.id) == build.source_view)
+            .max_by_key(|(v, _)| (Some(v.doc) == target, Some(v.id) == build.source_view))
+            .map(|(v, _)| v.id);
+        if let Some(view) = source {
+            editor.focus(view);
+        }
+    }
     let (view, doc) = current!(editor);
     push_jump(view, doc);
     let id = editor.open(&problem.path, action)?;

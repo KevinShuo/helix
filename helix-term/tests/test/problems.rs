@@ -384,6 +384,11 @@ async fn compile_history_arrows_recall_builds_and_restore_the_draft() -> anyhow:
         assert_prompt(&mut app, expected).await?;
     }
 
+    keys(&mut app, "<esc>:compile<ret>").await?;
+    assert_prompt(&mut app, ":compile echo second").await?;
+    assert_eq!(app.editor.problems.compilation.serial, 2);
+    keys(&mut app, "<up>").await?;
+    assert_prompt(&mut app, ":compile echo first").await?;
     keys(&mut app, "<esc>:compile<up> edited<ret>").await?;
     let run = app.editor.problems.compilation.current.as_ref().unwrap();
     assert_eq!(run.command, "echo second edited");
@@ -397,13 +402,19 @@ async fn compile_history_without_builds_preserves_input() -> anyhow::Result<()> 
     let mut app = AppBuilder::new().build()?;
     keys(
         &mut app,
-        ":echo unrelated<ret>:compile <down><up>echo draft",
+        ":echo unrelated<ret>:compile<ret><down><up>echo draft",
     )
     .await?;
     assert_prompt(&mut app, ":compile echo draft").await?;
+    assert!(app.editor.problems.compilation.current.is_none());
     keys(&mut app, "<esc>:<up>").await?;
     assert_prompt(&mut app, ":echo unrelated").await?;
-    keys(&mut app, "<esc>:quit-all!<ret>").await?;
+    keys(&mut app, "<esc>:compile-cancel<ret>").await?;
+    assert_eq!(
+        app.editor.status_msg.as_ref().unwrap().0,
+        "No compilation running"
+    );
+    keys(&mut app, ":quit-all!<ret>").await?;
     app.close().await;
     Ok(())
 }
@@ -453,7 +464,11 @@ async fn compilation_streams_both_pipes_and_navigates_without_stealing_focus() -
     assert!(run.log.contains("stderr warning"));
     assert!(run.status.contains('3'));
     assert_eq!(run.command, command);
+    let source_view = app.editor.tree.focus;
     keys(&mut app, ":compile-log<ret>").await?;
+    let log_view = app.editor.tree.focus;
+    keys(&mut app, ":compile-log<ret>").await?;
+    assert_eq!(app.editor.tree.focus, log_view);
     let log_id = current_ref!(app.editor).1.id();
     assert!(current_ref!(app.editor).1.readonly);
     assert!(current_ref!(app.editor)
@@ -475,6 +490,15 @@ async fn compilation_streams_both_pipes_and_navigates_without_stealing_focus() -
     keys(&mut app, "]q").await?;
     at(&app, &source, 8);
     // Read-only log is reused by the next run, and callbacks keep source focus.
+    assert_eq!(app.editor.tree.focus, source_view);
+    keys(&mut app, ":compile-log<ret>").await?;
+    assert_eq!(app.editor.tree.focus, log_view);
+    keys(&mut app, "ge<ret>").await?;
+    at(&app, &source, 12);
+    assert_eq!(app.editor.tree.focus, source_view);
+    assert_eq!(app.editor.tree.views().count(), 2);
+    keys(&mut app, "[q").await?;
+    at(&app, &source, 8);
     keys(&mut app, ":recompile<ret>").await?;
     wait_build(&mut app, |a| {
         a.editor

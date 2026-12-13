@@ -62,7 +62,7 @@ fn start_at(editor: &mut Editor, command: String, cwd: PathBuf) -> Result<()> {
         .unsaved
         .len();
     editor.set_status(if warning == 0 {
-        "Compilation started".into()
+        "Building… :compile-log for output".into()
     } else {
         format!("Compilation started; {warning} unsaved buffer(s), using files on disk")
     });
@@ -82,13 +82,14 @@ pub(crate) fn recompile(editor: &mut Editor) -> Result<()> {
 }
 
 pub(crate) fn cancel(editor: &mut Editor) {
-    editor.problems.compilation.controller.cancel();
-    if let Some(run) = &mut editor.problems.compilation.current {
-        if run.running {
-            run.running = false;
-            run.status = "Canceled".into();
-        }
-    }
+    let state = &mut editor.problems.compilation;
+    let Some(run) = state.current.as_mut().filter(|run| run.running) else {
+        editor.set_status("No compilation running");
+        return;
+    };
+    state.controller.cancel();
+    run.running = false;
+    run.status = "Canceled".into();
     refresh_log(editor);
     editor.set_status("Compilation canceled");
 }
@@ -132,16 +133,17 @@ fn finished(editor: &mut Editor, id: u64, status: String) {
     }
     run.running = false;
     run.status = status;
-    let message = format!(
-        "{}; {} located problem(s){}",
-        run.status,
-        run.problems.len(),
-        if run.truncated {
-            "; output truncated"
-        } else {
-            ""
-        }
-    );
+    let mut message = run.status.clone();
+    if !run.problems.is_empty() {
+        message.push_str(&format!(" · diagnostics: {} (]q / [q)", run.problems.len()));
+    }
+    if !run.unsaved.is_empty() {
+        message.push_str(" · used files on disk");
+    }
+    if run.truncated {
+        message.push_str(" · output truncated");
+    }
+    message.push_str(" · :compile-log");
     refresh_log(editor);
     editor.set_status(message);
 }
@@ -199,6 +201,20 @@ pub(crate) fn show_log(editor: &mut Editor) -> Result<()> {
         editor.problems.compilation.current.is_some(),
         "No compilation log"
     );
+    let log = editor.problems.compilation.log_document;
+    if log == Some(editor.tree.get(editor.tree.focus).doc) {
+        return Ok(());
+    }
+    editor.problems.compilation.source_view = Some(editor.tree.focus);
+    let visible = editor
+        .tree
+        .views()
+        .find(|(v, _)| Some(v.doc) == log)
+        .map(|(v, _)| v.id);
+    if let Some(view) = visible {
+        editor.focus(view);
+        return Ok(());
+    }
     if let Some(id) = editor
         .problems
         .compilation

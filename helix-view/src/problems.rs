@@ -116,4 +116,5 @@ pub struct CompilationState {
     pub current: Option<BuildRun>,
     pub controller: helix_event::TaskController,
     pub log_document: Option<crate::DocumentId>,
+    pub source_view: Option<crate::ViewId>,
 }

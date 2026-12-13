@@ -786,6 +786,11 @@ impl Component for Prompt {
                     (self.callback_fn)(cx, &self.line, PromptEvent::Update);
                 }
             }
+            key!(Enter) if self.history_register == Some(':') && self.line.trim() == "compile" => {
+                // Allow editing before execution, even when recalling a shell command.
+                self.set_line("compile ".into(), cx.editor);
+                self.change_history(cx, ':', CompletionDirection::Backward);
+            }
             key!(Enter) => {
                 if self.selection.is_some() && self.line.ends_with(std::path::MAIN_SEPARATOR) {
                     self.recalculate_completion(cx.editor);

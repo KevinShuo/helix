@@ -33,7 +33,13 @@ directory (set with `:cd` if necessary):
 :compile-cancel
 ```
 
-To recall a build command, type `:compile` and press ↑. Press ↑ again for an
+In the command prompt, type `:compile` and press Enter to edit the latest
+build command. If there is no history, the prompt stays open for input.
+Check the working directory shown in the prompt, then press Enter with a
+command to run it. Use `:recompile` to run the last build immediately in its
+original directory.
+
+You can also type `:compile` and press ↑. Press ↑ again for an
 older build or ↓ for a newer one. Moving past the newest build restores what
 you were typing. You can edit a recalled command before pressing Enter to run
 it. This history lasts for the current editor session.
@@ -45,7 +51,10 @@ tree while retaining received output. Recompile remembers both command and worki
 directory; a second concurrent build is rejected. Failed shell startup preserves
 the previous results; after successful startup a new run replaces them.
 
-In the compilation log, press Enter on a diagnostic to open its source location.
+Use `:compile-log` again to focus an existing log split. Press Enter on a
+diagnostic to jump to its source in an existing view of that file or in the
+view you opened the log from. If neither is available, the source replaces
+the log in the current view.
 For Python tracebacks, you can also press Enter on a `File` line to open that
 frame. The problems list reports the innermost frame for recognized exceptions.
 

@@ -4722,6 +4722,13 @@ fn command_line_doc(input: &str) -> Option<Cow<'_, str>> {
     let (command, _, _) = command_line::split(input);
     let command = TYPABLE_COMMAND_MAP.get(command)?;
 
+    if command.name == "compile" {
+        return Some(Cow::Owned(format!(
+            "Build in {} (files on disk)\nEnter with no command to edit the last one. ↑/↓ history · :recompile to repeat in the original directory",
+            helix_stdx::env::current_working_dir().display()
+        )));
+    }
+
     if command.aliases.is_empty() && command.signature.flags.is_empty() {
         return Some(Cow::Borrowed(command.doc));
     }
